@@ -15,7 +15,10 @@ decisoes.jsonl é append-only e é o checkpoint: cada ação vira uma linha grav
 Conferência (perfil Rostos e placas, config `conferir` do processador): tile com pessoa ou veículo e
 nenhuma instância aprovada na grade também vai para a checagem, para o revisor ver se faltou rosto/placa.
 Um lote concluído antes de o processador procurar pessoas/veículos nele (processado/conferir.json)
-volta para a fila só com esses tiles.
+volta para a fila só com esses tiles. As opções vêm de processado/opcoes.json (gravado pelo processador):
+  revisar_sem_deteccao   desligada, só tiles com rosto/placa aprovado vão para a checagem
+Tile 'filtrado' (o processador não achou pessoa nem veículo e nem procurou rosto/placa) nunca é checado,
+nem como fundo.
 
 Entre uma confirmação e outra, o que o revisor já marcou (página da grade, polígonos do tile)
 fica em revisao/rascunho.json, gravado a cada mudança: fechar ou cair no meio não perde nada.
@@ -106,9 +109,11 @@ class Lote(object):
 
     def a_conferir(self, tile):
         """Pessoa/veículo no tile e nenhuma instância aprovada: o modelo pode ter deixado passar algo."""
-        return bool(self.tile_por_nome[tile].get('conferir')) and not self.aprovadas(tile)
+        return self.proj.opcoes().get('revisar_sem_deteccao', True) and             bool(self.tile_por_nome[tile].get('conferir')) and not self.aprovadas(tile)
 
     def precisa_checar(self, tile):
+        if self.tile_por_nome[tile].get('filtrado'):
+            return False
         return bool(self.aprovadas(tile)) or self.a_conferir(tile) or _hash01('fundo|' + tile) < FRAC_FUNDO
 
     def resposta(self, pedido_id):
@@ -268,10 +273,18 @@ class ProjetoRevisao(object):
             self._conf = (chave, set((_ler_json(arq, {}) or {}).get('lotes', [])) if chave else set())
         return self._conf[1]
 
+    def opcoes(self):
+        """processado/opcoes.json (opções do projeto que valem na revisão), em cache."""
+        arq = self.p('processado', 'opcoes.json')
+        chave = os.path.getmtime(arq) if os.path.exists(arq) else None
+        if getattr(self, '_opc', None) is None or self._opc[0] != chave:
+            self._opc = (chave, (_ler_json(arq, {}) or {}) if chave else {})
+        return self._opc[1]
+
     def estado(self, nome):
         """Concluído só vale se a conferência de pessoas/veículos já estava pronta quando concluiu."""
         e = self.estado_lote.get(nome)
-        if e == 'concluido' and nome not in self.conferidos and nome in self.conferir_prontos():
+        if e == 'concluido' and nome not in self.conferidos and nome in self.conferir_prontos() and                 self.opcoes().get('revisar_sem_deteccao', True):
             return None
         return e
 
